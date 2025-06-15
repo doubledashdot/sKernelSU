@@ -352,15 +352,8 @@ out:
 	}	
 }
 
-static int throne_tracker_thread(void *data)
+static void throne_tracker_thread_work(bool prune_only)
 {
-	// now de-void it here
-	bool prune_only = (bool)data;
-
-	pr_info("throne_tracker: pid: %d started\n", current->pid);
-
-	guarded_mutex_lock(&throne_tracker_mutex);
-
 test_tmp:
 	if (!is_file_existing("/data/system/packages.list.tmp"))
 		goto test_list;
@@ -389,7 +382,27 @@ start_tt:
 	escape_to_root_forced();
 	throne_tracker_fn(prune_only);
 
-	pr_info("throne_tracker: pid: %d exit!\n", current->pid);
+}
+
+static int throne_tracker_thread(void *data)
+{
+	 // now de-void it here
+	bool prune_only = (bool)data;
+
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info("throne_tracker: pid: %d started\n", current->pid);
+
+	guarded_mutex_lock(&throne_tracker_mutex);
+
+#ifdef scoped_with_init_fs
+	scoped_with_init_fs()
+		throne_tracker_thread_work(prune_only);
+#else
+	throne_tracker_thread_work(prune_only);
+#endif
+
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info("throne_tracker: pid: %d exit!\n", current->pid);
 	return 0;
 }
 
