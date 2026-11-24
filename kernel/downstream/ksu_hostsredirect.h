@@ -14,7 +14,12 @@
 #ifndef __KSU_H_HOSTSREDIRECT
 #define __KSU_H_HOSTSREDIRECT
 
+
+#ifndef CONFIG_KSU_SUSFS
 static bool ksu_kernel_umount_enabled __read_mostly;
+#else
+bool ksu_kernel_umount_enabled;
+#endif // #ifndef CONFIG_KSU_SUSFS
 
 static __always_inline void ksu_hosts_file_redirect(const char __user *filename, int flags, int *fd_ptr)
 {

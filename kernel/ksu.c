@@ -73,6 +73,12 @@
 #include "selinux/selinux.h"
 #include "selinux/sepolicy.h"
 
+// susfs
+#ifdef CONFIG_KSU_SUSFS
+#include <linux/namei.h>
+#include <linux/susfs.h>
+#endif
+
 #ifdef CONFIG_KSU_DISABLE_32BIT_HOOKS
 #undef CONFIG_COMPAT
 #endif
@@ -221,6 +227,11 @@ static int __init kernelsu_init(void)
 
 	ksu_allowlist_init();
 	ksu_throne_tracker_init();
+
+#ifdef CONFIG_KSU_SUSFS
+    susfs_init();
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 	ksu_ksud_init();
 	ksu_file_wrapper_init();
 	ksu_preinit_init();
