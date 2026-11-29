@@ -147,4 +147,72 @@ static inline struct file *ksu_filp_open_nonotify(const char *path, int flags)
 	return f;
 }
 
+// tiann (#4000)
+// check kernel/Makefile#L35
+#if 0
+
+// below will be removed in v3.3.1+64 and above
+
+/* https://github.com/doubledashdot/sKernelSU/actions/runs/46277078366 */
+
+-- KDIR: /opt/ddk/kdir/android15-6.6
+-- MDIR: /__w/sKernelSU/sKernelSU/kernel
+-- KernelSU Manager package name: who.is.skye.kernalsu
+-- KernelSU Manager signature size: 0x033b
+-- KernelSU Manager signature hash: c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6
+-- KernelSU/compat: iterate_dir found!
+-- KernelSU/compat: f_op->read_iter found!
+-- KernelSU/SuSFS: You have not integrated susfs in your kernel yet.
+-- KernelSU/SuSFS: Read https://gitlab.com/simonpunk/susfs4ksu
+  CC [M]  /__w/sKernelSU/sKernelSU/kernel/ksu.o
+In file included from /__w/sKernelSU/sKernelSU/kernel/ksu.c:117:
+/__w/sKernelSU/sKernelSU/kernel/supercall/perm.c:18:111: error: too many arguments to function call, expected 5, have 6
+
+   18 |         return ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__LOAD_POLICY, NULL) == 0;
+      |                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~
+/opt/ddk/src/android15-6.6/include/linux/stddef.h:8:14: note: expanded from macro 'NULL'
+    8 | #define NULL ((void *)0)
+      |              ^~~~~~~~~~~
+/__w/sKernelSU/sKernelSU/kernel/include/util.h:153:67: note: expanded from macro 'ksu_avc_has_perm_compat'
+  153 | #define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)
+      |                                      ~~~~~~~~~~~~                 ^~~~~~~~~~~
+/opt/ddk/src/android15-6.6/security/selinux/include/avc.h:144:5: note: 'avc_has_perm' declared here
+  144 | int avc_has_perm(u32 ssid, u32 tsid,
+      |     ^            ~~~~~~~~~~~~~~~~~~~
+  145 |                  u16 tclass, u32 requested,
+      |                  ~~~~~~~~~~~~~~~~~~~~~~~~~~
+  146 |                  struct common_audit_data *auditdata);
+      |                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+/* https://github.com/doubledashdot/sKernelSU/actions/runs/46277586231/job/141392252597 */
+
+ -- KDIR: /opt/ddk/kdir/android13-5.10
+-- MDIR: /__w/sKernelSU/sKernelSU/kernel
+-- KernelSU Manager package name: who.is.skye.kernalsu
+-- KernelSU Manager signature size: 0x033b
+-- KernelSU Manager signature hash: c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6
+-- KernelSU/compat: iterate_dir found!
+-- KernelSU/compat: f_op->read_iter found!
+-- KernelSU/SuSFS: You have not integrated susfs in your kernel yet.
+-- KernelSU/SuSFS: Read https://gitlab.com/simonpunk/susfs4ksu
+  CC [M]  /__w/sKernelSU/sKernelSU/kernel/ksu.o
+In file included from /__w/sKernelSU/sKernelSU/kernel/ksu.c:117:
+/__w/sKernelSU/sKernelSU/kernel/supercall/perm.c:18:9: error: too few arguments to function call, expected 6, have 5
+        return ksu_avc_has_perm_compat(current_sid(), SECINITSID_SECURITY, SECCLASS_SECURITY, SECURITY__LOAD_POLICY, NULL) == 0;
+               ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/__w/sKernelSU/sKernelSU/kernel/include/util.h:186:62: note: expanded from macro 'ksu_avc_has_perm_compat'
+#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)
+                                     ~~~~~~~~~~~~            ^
+/opt/ddk/src/android13-5.10/security/selinux/include/avc.h:154:5: note: 'avc_has_perm' declared here
+int avc_has_perm(struct selinux_state *state,
+    ^
+
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
+#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)
+#else
+#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)
+#endif
+
 #endif // __KSU_H_UTIL
