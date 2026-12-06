@@ -152,6 +152,15 @@ __overloaded static int ksu_setprocattr_name(SETPROCATTR_TYPE_name)
 )
 
 struct mnt_idmap;
+#define INODE_SETXATTR_TYPE_cidmap	const struct mnt_idmap *idmap, struct dentry *dentry, const char *name, const void *value, size_t size, int flags
+__overloaded static int ksu_inode_setxattr_cidmap(INODE_SETXATTR_TYPE_cidmap)
+{
+	ksu_hide_setxattr_inline(name, value, size);
+
+	assume(!!&security_inode_setxattr);
+	return ((typeof(ksu_inode_setxattr_cidmap) *)(void *)security_inode_setxattr)(idmap, dentry, name, value, size, flags);
+}
+
 #define INODE_SETXATTR_TYPE_idmap	struct mnt_idmap *idmap, struct dentry *dentry, const char *name, const void *value, size_t size, int flags
 __overloaded static int ksu_inode_setxattr_idmap(INODE_SETXATTR_TYPE_idmap)
 {
@@ -182,6 +191,7 @@ __overloaded static int ksu_inode_setxattr_legacy(INODE_SETXATTR_TYPE_legacy)
 
 #define ksu_inode_setxattr_overloaded _Generic(				\
 (security_inode_setxattr),						\
+	int (*)(INODE_SETXATTR_TYPE_cidmap) :ksu_inode_setxattr_cidmap,	\
 	int (*)(INODE_SETXATTR_TYPE_idmap)  :ksu_inode_setxattr_idmap,	\
 	int (*)(INODE_SETXATTR_TYPE_userns) :ksu_inode_setxattr_userns,	\
 	int (*)(INODE_SETXATTR_TYPE_legacy) :ksu_inode_setxattr_legacy	\
@@ -271,9 +281,10 @@ static void ksu_decide_setprocattr(bool sh_hooked)
 #undef patch_arm64_branches_trampolined
 #undef __ksym_size
 
+#undef INODE_SETXATTR_TYPE_cidmap
 #undef INODE_SETXATTR_TYPE_idmap
 #undef INODE_SETXATTR_TYPE_userns
-#undef INODE_SETXATTR_TYPE_idmap
+#undef INODE_SETXATTR_TYPE_legacy
 #undef ksu_inode_setxattr_overloaded
 
 #undef SETPROCATTR_TYPE_lsmid

@@ -53,19 +53,16 @@ static __always_inline int ksu_hide_setprocattr_inline(const char *name, void *v
 	if (!name)
 		return 0;
 
-	constexpr char c[] = "current";
-	if (!!memcmp_inline(name, c, sizeof(c)))
+	if (!strcmp(name, "prev"))
 		return 0;
 
 	char *str = (char *)value;
 	if (!str || !str[0])
 		return 0;
 
-	if (!ksu_should_destroy_context(str, size, true))
-		return 0;
-	
-	pr_info_ratelimited("selinux_hide: setprocattr: destroy: %.*s\n", size, str);
-	replace_after_second_colon((char *)str, size);
+	bool matched = ksu_sanitize_context_buf(str, size, true);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG) && matched)
+		pr_info_ratelimited("selinux_hide: setprocattr: %.*s\n", (int)size, str);
 	return 0;
 }
 
@@ -97,8 +94,17 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, void *valu
 	if (!str || !str[0])
 		return 0;
 
-	if (!ksu_should_destroy_context(str, size, true))
+	struct ksu_ctx_type t = ksu_extract_ctx_type(str, strnlen(str, size));
+	bool matched = false;
+	{ // scope++
+		struct ksu_hide_buf *type_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_type_list);
+		matched = ksu_type_in_list(t, type_buf);
+	} // scope--
+
+	if (!matched) {
+		ksu_invalidate_type_cond(t, false);
 		return 0;
+	}
 
  // this is wrong, this just fucks up ratelimit, rethink later, also better to catch in userspace
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0) && defined(CONFIG_AUDIT)
@@ -112,9 +118,9 @@ static __always_inline int ksu_hide_setxattr_inline(const char *name, void *valu
 		audit_log_end(ab);
 	}
 #endif
-	// destroy
-	pr_info_ratelimited("selinux_hide: inode_setxattr: destroy: %.*s\n", size, str);
-	replace_after_second_colon((char *)str, size);
+	ksu_invalidate_type_cond(t, true);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG))
+		pr_info_ratelimited("selinux_hide: inode_setxattr: %.*s\n", (int)size, str);
 	return 0;
 }
 
@@ -146,18 +152,18 @@ static __nocfi ssize_t ksu_selinux_transaction_write(struct file *file, const ch
 		goto skip_destroy;
 
 	kbuf[len] = 0;
-	if (ino == SEL_CONTEXT && ksu_should_destroy_context(kbuf, len, true)) {
-		pr_info_ratelimited("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
-		simple_transaction_get(file, nullptr, size);
-		do_useless_alloc(size);
+	if (ino == SEL_CONTEXT && ksu_sanitize_context_buf(kbuf, len, true)) {
+		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+			pr_info_ratelimited("selinux_hide: selinux_transaction_write: context: %s\n", kbuf);
+		simple_transaction_get(file, buf, size);
 		return -EINVAL;
 	}
 
-	if (ino == SEL_ACCESS && ksu_should_destroy_context(kbuf, len, false)) {
-		pr_info("selinux_hide: selinux_transaction_write: destroy: %s \n", kbuf);
-		replace_after_second_colon(kbuf, len); // revisit me!
+	if (ino == SEL_ACCESS && ksu_sanitize_context_buf(kbuf, len, false)) {
+		if (IS_ENABLED(CONFIG_KSU_DEBUG))
+			pr_info("selinux_hide: selinux_transaction_write: access: %s\n", kbuf);
 		buf = (const char __user *)current->mm->start_stack;
-		!!copy_to_user(buf, kbuf, size);
+		if (copy_to_user(buf, kbuf, len)) {}
 	}
 
 	ssize_t ret = selinux_transaction_write_fn(file, buf, size, pos);
