@@ -85,6 +85,7 @@ fun InstallScreen() {
                 add(InstallMethod.DirectInstall)
                 if (isAbDevice) add(InstallMethod.DirectInstallToInactiveSlot)
             }
+            if (rootAvailable) add(InstallMethod.AnyKernel())
         }
     }
 
@@ -120,20 +121,39 @@ fun InstallScreen() {
         }
     }
 
-    fun onInstall() {
-        val method = installMethod ?: return
-        navigator.push(
-            Route.Flash(
-                when (method) {
-                    is InstallMethod.DownloadFile -> FlashIt.DownloadBoot(
-                        url = method.url ?: return,
-                        partition = method.partition ?: return,
+fun onInstall() {
+    val method = installMethod ?: return
+
+    when (method) {
+        is InstallMethod.AnyKernel -> {
+            val uri = method.uri ?: return
+            navigator.push(
+                Route.Flash(FlashIt.FlashAnyKernel(uri))
+            )
+        }
+
+        is InstallMethod.DownloadFile -> {
+            val url = method.url ?: return
+            val partition = method.partition ?: return
+
+            navigator.push(
+                Route.Flash(
+                    FlashIt.DownloadBoot(
+                        url = url,
+                        partition = partition,
                         lkm = lkmSelection,
                         allowShell = allowShell,
                         enableAdb = enableAdb,
                         backup = forceBackup
                     )
-                    else -> FlashIt.FlashBoot(
+                )
+            )
+        }
+
+        else -> {
+            navigator.push(
+                Route.Flash(
+                    FlashIt.FlashBoot(
                         boot = if (method is InstallMethod.SelectFile) method.uri else null,
                         lkm = lkmSelection,
                         ota = method is InstallMethod.DirectInstallToInactiveSlot,
@@ -142,10 +162,11 @@ fun InstallScreen() {
                         enableAdb = enableAdb,
                         backup = method is InstallMethod.SelectFile && forceBackup
                     )
-                }
+                )
             )
-        )
+        }
     }
+}
 
     ChooseKmiDialog(
         show = showChooseKmiDialog.value,
@@ -216,6 +237,13 @@ fun InstallScreen() {
             }
         }
     }
+    val selectAnyKernelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (it.resultCode == Activity.RESULT_OK) {
+            it.data?.data?.let { uri -> installMethod = InstallMethod.AnyKernel(uri) }
+        }
+    }
 
     val state = InstallUiState(
         installMethod = installMethod,
@@ -230,6 +258,7 @@ fun InstallScreen() {
         canSelectPartition = installMethod is InstallMethod.DirectInstall ||
             installMethod is InstallMethod.DirectInstallToInactiveSlot ||
             installMethod is InstallMethod.DownloadFile,
+        showInstallOptions = installMethod != null && installMethod !is InstallMethod.AnyKernel,
         advancedOptionsShown = advancedOptionsShown,
         allowShell = allowShell,
         enableAdb = enableAdb,
@@ -242,6 +271,16 @@ fun InstallScreen() {
         onDownloadFile = { downloadDialogShown = true },
         onSelectBootImage = {
             selectImageLauncher.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "application/octet-stream" })
+        },
+        onSelectAnyKernel = {
+            selectAnyKernelLauncher.launch(Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "application/zip"
+                putExtra(
+                    Intent.EXTRA_MIME_TYPES,
+                    arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                )
+                addCategory(Intent.CATEGORY_OPENABLE)
+            })
         },
         onUploadLkm = {
             selectLkmLauncher.launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "application/octet-stream" })
@@ -264,6 +303,7 @@ fun InstallScreen() {
                 // The download flow extracts the KMI itself; no manual
                 // selection needed.
                 is InstallMethod.DownloadFile -> false
+                is InstallMethod.AnyKernel -> false
                 is InstallMethod.SelectFile -> true
                 else -> isKmiUnknown
             }
