@@ -209,106 +209,191 @@ static noinline void ksu_add_shit_to_list(u32 cmd, const char *args[])
 	return;
 }
 
-static __always_inline bool ksu_should_destroy_context(char *str, size_t limit_in, const bool types_only)
+struct ksu_ctx_type {
+	char *ptr;
+	size_t len;
+};
+
+static __always_inline struct ksu_ctx_type ksu_extract_ctx_type(char *str, size_t bound)
 {
-	if (!str || !limit_in)
-		return false;
+	struct ksu_ctx_type res = { nullptr, 0 };
+	if (!str || !bound)
+		return res;
 
-	kick_all_cpus_sync();
-
-	// normalize input up to \0
-	size_t limit = strnlen(str, limit_in);
-	if (!limit) // null first char?!
-		return false;
-
-{ // scope++
-	struct ksu_hide_buf *type_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_type_list);
-	if (unlikely(!type_buf))
-		goto check_rule;
-
-	size_t test_limit = limit;
-	const char *space = strnchr(str, limit, ' ');
-	if (space) {
-		test_limit = space - str;
-		const char *space2 = strnchr(space + 1, limit, ' ');
-		if (space2)
-			test_limit = space2 - str;
-	}
-
-	size_t offset = 0;
-	while (type_buf->len > offset) {
-		const char *current_entry = type_buf->data + offset;
-
-		if (strnstr(str, current_entry, test_limit))
-			return true;
-
-		offset = offset + strlen(current_entry) + 1;
-	}
-} // scope--
-
-check_rule:
-	if (types_only)
-		return false;
-
-	// double strstr
-	const char *str2 = strnchr(str, limit, ' ');
-	if (!str2)
-		return false;
-
-{ // scope++
-	struct ksu_hide_buf *rule_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_rule_list);
-	if (unlikely(!rule_buf))
-		return false;
-	
-	size_t offset = 0;
-	while (rule_buf->len > offset) {
-		const char *src_rule = rule_buf->data + offset;
-		size_t src_sz = strlen(src_rule) + 1;
-
-		const char *tgt_rule = src_rule + src_sz;
-		size_t tgt_sz = strlen(tgt_rule) + 1;
-
-		if (strnstr(str, src_rule, str2 - str) && strnstr(str2 + 1, tgt_rule, limit - (str2 - str)))
-			return true;
-
-		offset = offset + src_sz + tgt_sz;
-	}
-} // scope--
-	return false;
-}
-
-static __always_inline void replace_after_second_colon(char *str, size_t bound)
-{
-	if (!str)
-		return;
-
-	const char *first = __builtin_memchr(str, ':', bound);
+	char *first = __builtin_memchr(str, ':', bound);
 	if (!first)
-		return;
+		return res;
 
-	char *second = __builtin_memchr(first, ':', bound - (first - str));
-	if (!second || !second[1] || !second[2])
-		return;
+	size_t rem1 = bound - (size_t)(first - str) - 1;
+	if (!rem1)
+		return res;
 
-	if (second[2] != '6')
-		second[2] = '6';
-	else
-		second[2] = '7';
+	char *second = __builtin_memchr(first + 1, ':', rem1);
+	if (!second)
+		return res;
+
+	char *tstart = second + 1;
+	size_t rem2 = bound - (size_t)(tstart - str);
+	if (!rem2)
+		return res;
+
+	size_t tlen = 0;
+	while (tlen < rem2) {
+		char ch = tstart[tlen];
+		if (ch == ':' || ch == '\0' || ch == '\n' || ch == '\r' || ch == ' ' || ch == '\t')
+			break;
+		tlen++;
+	}
+
+	if (!tlen)
+		return res;
+
+	res.ptr = tstart;
+	res.len = tlen;
+	return res;
 }
 
-static noinline void do_useless_alloc(size_t sz)
+static __always_inline bool ksu_type_in_list(const struct ksu_ctx_type t, const struct ksu_hide_buf *type_buf)
 {
-	volatile uint32_t random = get_random_u32();
-	volatile uint8_t *s = (volatile uint8_t *)&random;
-	volatile int n = ((s[0] ?: 64) + (s[1] ?: 32) + (s[2] ?: 16) + (s[3] ?: 8)) / 2;
-	volatile char *stack = __builtin_alloca(n);
+	if (unlikely(!type_buf || !t.ptr || !t.len))
+		return false;
 
-	if (sz > 256)
-		sz = 256;
+	bool matched = false;
+	size_t offset = 0;
 
-	volatile char *heap __zoffstack(sz * 4 + n);
-	memset_explicit(heap, s[0], sz * 4 + n);
-	memset_explicit(stack, s[1], n);
+	// Scan the full list without early exit so matched and unmatched types take the same path.
+	while (offset < type_buf->len) {
+		const char *entry = type_buf->data + offset;
+		size_t entry_len = strlen(entry);
+
+		if (likely(entry_len > 2)) {
+			const char *name = entry + 1;
+			size_t name_len = entry_len - 2;
+			if (t.len == name_len) {
+				unsigned char diff = 0;
+				for (size_t i = 0; i < name_len; i++)
+					diff |= (unsigned char)(t.ptr[i] ^ name[i]);
+				matched |= (diff == 0);
+			}
+		}
+
+		offset += entry_len + 1;
+	}
+
+	return matched;
+}
+
+static __always_inline bool ksu_rule_in_list(const struct ksu_ctx_type src, const struct ksu_ctx_type tgt,
+					     const struct ksu_hide_buf *rule_buf)
+{
+	if (unlikely(!rule_buf || !src.ptr || !src.len || !tgt.ptr || !tgt.len))
+		return false;
+
+	bool matched = false;
+	size_t offset = 0;
+
+	while (offset < rule_buf->len) {
+		const char *src_entry = rule_buf->data + offset;
+		size_t src_entry_len = strlen(src_entry);
+		const char *tgt_entry = src_entry + src_entry_len + 1;
+		size_t tgt_entry_len = strlen(tgt_entry);
+
+		if (likely(src_entry_len > 2 && tgt_entry_len > 2)) {
+			size_t s_len = src_entry_len - 2;
+			size_t t_len = tgt_entry_len - 2;
+			if (src.len == s_len && tgt.len == t_len) {
+				unsigned char diff = 0;
+				for (size_t i = 0; i < s_len; i++)
+					diff |= (unsigned char)(src.ptr[i] ^ src_entry[1 + i]);
+				for (size_t i = 0; i < t_len; i++)
+					diff |= (unsigned char)(tgt.ptr[i] ^ tgt_entry[1 + i]);
+				matched |= (diff == 0);
+			}
+		}
+
+		offset += src_entry_len + 1 + tgt_entry_len + 1;
+	}
+
+	return matched;
+}
+
+static __always_inline void ksu_invalidate_type_cond(struct ksu_ctx_type t, bool invalidate)
+{
+	if (unlikely(!t.ptr || !t.len))
+		return;
+
+	// Mutate the 2nd char when len >= 2 (preserving the 1st char for symtab bucket ordering),
+	// or 1st char when len == 1. '?' is not a valid SELinux type identifier character.
+	size_t idx = (t.len >= 2) ? 1 : 0;
+	unsigned char mask = (unsigned char)-(int)invalidate;
+	unsigned char orig = (unsigned char)t.ptr[idx];
+	unsigned char mutated = (orig != '?') ? (unsigned char)'?' : (unsigned char)'!';
+	*(volatile char *)&t.ptr[idx] = (char)((orig & ~mask) | (mutated & mask));
+}
+
+static __always_inline bool ksu_sanitize_context_buf(char *str, size_t limit_in, const bool types_only)
+{
+	if (unlikely(!str || !limit_in))
+		return false;
+
+	size_t limit = strnlen(str, limit_in);
+	if (unlikely(!limit))
+		return false;
+
+	if (types_only) {
+		struct ksu_ctx_type t = ksu_extract_ctx_type(str, limit);
+		bool matched = false;
+
+		{ // scope++
+			struct ksu_hide_buf *type_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_type_list);
+			matched = ksu_type_in_list(t, type_buf);
+		} // scope--
+
+		ksu_invalidate_type_cond(t, matched);
+		return matched;
+	}
+
+	char *p1 = str;
+	size_t rem = limit;
+	while (rem && (*p1 == ' ' || *p1 == '\t')) {
+		p1++;
+		rem--;
+	}
+
+	const char *space = rem ? __builtin_memchr(p1, ' ', rem) : nullptr;
+	size_t tok1_len = space ? (size_t)(space - p1) : rem;
+	struct ksu_ctx_type t1 = ksu_extract_ctx_type(p1, tok1_len);
+
+	struct ksu_ctx_type t2 = { nullptr, 0 };
+	if (space) {
+		char *p2 = (char *)(space + 1);
+		size_t rem2 = rem - tok1_len - 1;
+		while (rem2 && (*p2 == ' ' || *p2 == '\t')) {
+			p2++;
+			rem2--;
+		}
+		const char *space2 = rem2 ? __builtin_memchr(p2, ' ', rem2) : nullptr;
+		size_t tok2_len = space2 ? (size_t)(space2 - p2) : rem2;
+		t2 = ksu_extract_ctx_type(p2, tok2_len);
+	}
+
+	bool matched1 = false;
+	bool matched2 = false;
+
+	{ // scope++
+		struct ksu_hide_buf *type_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_type_list);
+		matched1 = ksu_type_in_list(t1, type_buf);
+		matched2 = ksu_type_in_list(t2, type_buf);
+	} // scope--
+
+	{ // scope++
+		struct ksu_hide_buf *rule_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_rule_list);
+		matched2 |= ksu_rule_in_list(t1, t2, rule_buf);
+	} // scope--
+
+	ksu_invalidate_type_cond(t1, matched1);
+	ksu_invalidate_type_cond(t2, matched2);
+	return matched1 || matched2;
 }
 
 #endif

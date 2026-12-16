@@ -89,6 +89,13 @@ __overloaded static __nocfi int ksu_setprocattr_task(struct task_struct *p, char
 static void *inode_setxattr_fn __read_mostly = nullptr;
 
 struct mnt_idmap;
+#define INODE_SETXATTR_TYPE_cidmap	const struct mnt_idmap *idmap, struct dentry *dentry, const char *name, const void *value, size_t size, int flags
+__overloaded static __nocfi int ksu_inode_setxattr_cidmap(INODE_SETXATTR_TYPE_cidmap)
+{
+	ksu_hide_setxattr_inline(name, value, size);
+	return ((typeof(ksu_inode_setxattr_cidmap) *)inode_setxattr_fn)(idmap, dentry, name, value, size, flags);
+}
+
 #define INODE_SETXATTR_TYPE_idmap	struct mnt_idmap *idmap, struct dentry *dentry, const char *name, const void *value, size_t size, int flags
 __overloaded static __nocfi int ksu_inode_setxattr_idmap(INODE_SETXATTR_TYPE_idmap)
 {
@@ -113,6 +120,7 @@ __overloaded static __nocfi int ksu_inode_setxattr_legacy(INODE_SETXATTR_TYPE_le
 
 #define ksu_inode_setxattr_overloaded _Generic(				\
 (security_inode_setxattr),						\
+	int (*)(INODE_SETXATTR_TYPE_cidmap) :ksu_inode_setxattr_cidmap,	\
 	int (*)(INODE_SETXATTR_TYPE_idmap)  :ksu_inode_setxattr_idmap,	\
 	int (*)(INODE_SETXATTR_TYPE_userns) :ksu_inode_setxattr_userns, \
 	int (*)(INODE_SETXATTR_TYPE_legacy) :ksu_inode_setxattr_legacy 	\
@@ -319,6 +327,7 @@ static __init void ksu_lsm_hook_init(void)
 
 }
 
+#undef INODE_SETXATTR_TYPE_cidmap
 #undef INODE_SETXATTR_TYPE_idmap
 #undef INODE_SETXATTR_TYPE_userns
 #undef INODE_SETXATTR_TYPE_legacy

@@ -94,22 +94,16 @@ static char *sh_simple_transaction_get(struct file *file, const char __user *buf
 
 	char *data = simple_transaction_get(file, buf, size);
 	if (IS_ERR(data))
-		return PTR_ERR(data);
+		return data;
 
-	if (ino == SEL_CONTEXT && ksu_should_destroy_context(data, size, true)) {
-		pr_info_ratelimited("selinux_hide: simple_transaction_get: context: destroy: %s \n", data);
-		do_useless_alloc(size);
-		do_useless_alloc(size);
-		do_useless_alloc(size);
-		return ERR_PTR(-EINVAL);
-	}
-
-	if (ino == SEL_ACCESS && ksu_should_destroy_context(data, size, false)) {
-		pr_info("selinux_hide: simple_transaction_get: access: destroy: %s \n", data);
-		do_useless_alloc(size);
-		do_useless_alloc(size);
-		do_useless_alloc(size);
-		return ERR_PTR(-EINVAL);
+	if (ino == SEL_CONTEXT) {
+		bool matched = ksu_sanitize_context_buf(data, size, true);
+		if (IS_ENABLED(CONFIG_KSU_DEBUG) && matched)
+			pr_info_ratelimited("selinux_hide: simple_transaction_get: context: %.*s\n", (int)size, data);
+	} else if (ino == SEL_ACCESS) {
+		bool matched = ksu_sanitize_context_buf(data, size, false);
+		if (IS_ENABLED(CONFIG_KSU_DEBUG) && matched)
+			pr_info_ratelimited("selinux_hide: simple_transaction_get: access: %.*s\n", (int)size, data);
 	}
 	return data;
 
@@ -253,36 +247,53 @@ hook_classic:
 	ksu_init_hook_transaction_ops_write();
 }
 
+#define KSU_SH_SCONTEXT_BUF_SIZE 256
+
 static void *security_context_to_sid_core_fn __read_mostly = nullptr;
-static __always_inline int should_ret_einval(const char *scontext, u32 scontext_len)
+static __always_inline const char *sh_sanitize_scontext(const char *scontext, u32 *scontext_len, char *local_buf)
 {
 	if (unlikely(!ksu_selinux_hide_enabled))
-		return 0;
+		return scontext;
 
 	if (!ksu_is_seccomp_enabled())
-		return 0;
+		return scontext;
 
 	if (current_uid().val < 10000)
-		return 0;
+		return scontext;
 
-	if (!ksu_should_destroy_context(scontext, scontext_len, true))
-		return 0;
+	if (unlikely(!scontext || !*scontext_len))
+		return scontext;
 
-	pr_info_ratelimited("selinux_hide: security_context_to_sid: destroy: %.*s\n", scontext_len, scontext);
-//	replace_after_second_colon(data, size);
-	do_useless_alloc(scontext_len);
-	do_useless_alloc(scontext_len);
-	do_useless_alloc(scontext_len);
-	return -EINVAL;
+	u32 len = *scontext_len;
+	if (unlikely(len > KSU_SH_SCONTEXT_BUF_SIZE)) {
+		struct ksu_ctx_type t = ksu_extract_ctx_type((char *)scontext, len);
+		bool matched = false;
+		{ // scope++
+			struct ksu_hide_buf *type_buf __cleanup(ksu_selinux_hide_put_buf) = ksu_selinux_hide_get_buf(&ksu_hide_type_list);
+			matched = ksu_type_in_list(t, type_buf);
+		} // scope--
+		if (matched) {
+			static const char invalid_ctx[] = "u:r:s?:s0";
+			*scontext_len = sizeof(invalid_ctx) - 1;
+			return invalid_ctx;
+		}
+		return scontext;
+	}
+
+	memcpy(local_buf, scontext, len);
+	bool matched = ksu_sanitize_context_buf(local_buf, len, true);
+	if (IS_ENABLED(CONFIG_KSU_DEBUG) && matched)
+		pr_info_ratelimited("selinux_hide: security_context_to_sid: %.*s\n", (int)len, scontext);
+
+	return local_buf;
 }
 
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
 static __nocfi int sh_security_context_to_sid_core(struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char local_buf[KSU_SH_SCONTEXT_BUF_SIZE];
+	scontext = sh_sanitize_scontext(scontext, &scontext_len, local_buf);
 
 	int ret = ((typeof (sh_security_context_to_sid_core) *)security_context_to_sid_core_fn)(state, scontext, scontext_len, sid, def_sid, gfp_flags, force);
 	return ret;
@@ -290,9 +301,8 @@ static __nocfi int sh_security_context_to_sid_core(struct selinux_state *state, 
 #else
 static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 scontext_len, u32 *sid, u32 def_sid, gfp_t gfp_flags, int force)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char local_buf[KSU_SH_SCONTEXT_BUF_SIZE];
+	scontext = sh_sanitize_scontext(scontext, &scontext_len, local_buf);
 
 	int ret = ((typeof (sh_security_context_to_sid_core) *)security_context_to_sid_core_fn)(scontext, scontext_len, sid, def_sid, gfp_flags, force);
 	return ret;
@@ -302,9 +312,8 @@ static __nocfi int sh_security_context_to_sid_core(const char *scontext, u32 sco
 #define SECURITY_CONTEXT_TO_SID_sstate	struct selinux_state *state, const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded static int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_sstate)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char local_buf[KSU_SH_SCONTEXT_BUF_SIZE];
+	scontext = sh_sanitize_scontext(scontext, &scontext_len, local_buf);
 
 	assume(!!&security_context_to_sid);
 	int ret = ((typeof(sh_security_context_to_sstate) *)(void *)security_context_to_sid)(state, scontext, scontext_len, sid, gfp);
@@ -314,9 +323,8 @@ __overloaded static int sh_security_context_to_sstate(SECURITY_CONTEXT_TO_SID_ss
 #define SECURITY_CONTEXT_TO_SID_gfp	const char *scontext, u32 scontext_len, u32 *sid, gfp_t gfp
 __overloaded static int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_gfp)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char local_buf[KSU_SH_SCONTEXT_BUF_SIZE];
+	scontext = sh_sanitize_scontext(scontext, &scontext_len, local_buf);
 
 	assume(!!&security_context_to_sid);
 	int ret = ((typeof(sh_security_context_to_sid_gfp) *)(void *)security_context_to_sid)(scontext, scontext_len, sid, gfp);
@@ -326,9 +334,8 @@ __overloaded static int sh_security_context_to_sid_gfp(SECURITY_CONTEXT_TO_SID_g
 #define SECURITY_CONTEXT_TO_SID_legacy	const char *scontext, u32 scontext_len, u32 *sid
 __overloaded static int sh_security_context_to_sid_legacy(SECURITY_CONTEXT_TO_SID_legacy)
 {
-	int fret = should_ret_einval(scontext, scontext_len);
-	if (fret)
-		return fret;
+	char local_buf[KSU_SH_SCONTEXT_BUF_SIZE];
+	scontext = sh_sanitize_scontext(scontext, &scontext_len, local_buf);
 
 	assume(!!&security_context_to_sid);
 	int ret = ((typeof(sh_security_context_to_sid_legacy) *)(void *)security_context_to_sid)(scontext, scontext_len, sid);

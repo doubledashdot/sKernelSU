@@ -64,23 +64,17 @@ static ssize_t ksu_wrapper_write_iter(struct kiocb *iocb, struct iov_iter *iovi)
 }
 #endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
 static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch* icb, unsigned int v) {
 	struct ksu_file_wrapper* data = kiocb->ki_filp->private_data;
 	struct file* orig = data->orig;
 	kiocb->ki_filp = orig;
 	return orig->f_op->iopoll(kiocb, icb, v);
 }
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
-static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin) {
-	struct ksu_file_wrapper* data = kiocb->ki_filp->private_data;
-	struct file* orig = data->orig;
-	kiocb->ki_filp = orig;
-	return orig->f_op->iopoll(kiocb, spin);
-}
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0) && (LINUX_VERSION_CODE > KERNEL_VERSION(3, 11, 0) || defined(KSU_HAS_ITERATE_DIR))
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0) && \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 11, 0) || defined(KSU_HAS_ITERATE_DIR))
 static int ksu_wrapper_iterate (struct file *fp, struct dir_context *dc) {
 	struct ksu_file_wrapper* data = fp->private_data;
 	struct file* orig = data->orig;
@@ -138,10 +132,11 @@ static int ksu_wrapper_flush(struct file *fp, fl_owner_t id) {
 
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 1, 0)
-static int ksu_wrapper_fsync(struct file *fp, loff_t off1, loff_t off2, int datasync) {
+static int ksu_wrapper_fsync(struct file *fp, int datasync)
+{
 	struct ksu_file_wrapper* data = fp->private_data;
 	struct file* orig = data->orig;
-	return orig->f_op->fsync(orig, off1, off2, datasync);
+	return orig->f_op->fsync(orig, datasync);
 }
 #endif
 
@@ -158,7 +153,7 @@ static int ksu_wrapper_lock(struct file *fp, int arg1, struct file_lock *fl) {
 }
 
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0)
 static ssize_t ksu_wrapper_sendpage(struct file *fp, struct page *pg, int arg1, size_t sz, loff_t *off, int arg2) {
 	struct ksu_file_wrapper* data = fp->private_data;
 	struct file* orig = data->orig;
@@ -207,7 +202,7 @@ static ssize_t ksu_wrapper_splice_read(struct file *fp, loff_t *off, struct pipe
 	return -EINVAL;
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)
 void ksu_wrapper_splice_eof(struct file *fp) {
 	struct ksu_file_wrapper* data = fp->private_data;
 	struct file* orig = data->orig;
@@ -354,10 +349,11 @@ static struct ksu_file_wrapper* ksu_create_file_wrapper(struct file* fp) {
 	p->ops.read_iter = fp->f_op->read_iter ? ksu_wrapper_read_iter : NULL;
 	p->ops.write_iter = fp->f_op->write_iter ? ksu_wrapper_write_iter : NULL;
 #endif
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
 	p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;
 #endif
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0) && (LINUX_VERSION_CODE > KERNEL_VERSION(3, 11, 0) || defined(KSU_HAS_ITERATE_DIR))
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0) && \
+	(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 11, 0) || defined(KSU_HAS_ITERATE_DIR))
 	p->ops.iterate = fp->f_op->iterate ? ksu_wrapper_iterate : NULL;
 #endif
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0) && !defined(KSU_HAS_ITERATE_DIR)
@@ -370,7 +366,7 @@ static struct ksu_file_wrapper* ksu_create_file_wrapper(struct file* fp) {
 	p->ops.unlocked_ioctl = fp->f_op->unlocked_ioctl ? ksu_wrapper_unlocked_ioctl : NULL;
 	p->ops.compat_ioctl = fp->f_op->compat_ioctl ? ksu_wrapper_compat_ioctl : NULL;
 	p->ops.mmap = fp->f_op->mmap ? ksu_wrapper_mmap : NULL;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+#ifdef FOP_MMAP_SYNC
 	p->ops.fop_flags = fp->f_op->fop_flags;
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 15, 0)
 	p->ops.mmap_supported_flags = fp->f_op->mmap_supported_flags;
@@ -382,7 +378,7 @@ static struct ksu_file_wrapper* ksu_create_file_wrapper(struct file* fp) {
 #endif
 	p->ops.fasync = fp->f_op->fasync ? ksu_wrapper_fasync : NULL;
 	p->ops.lock = fp->f_op->lock ? ksu_wrapper_lock : NULL;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 5, 0)
 	p->ops.sendpage = fp->f_op->sendpage ? ksu_wrapper_sendpage : NULL;
 #endif
 	p->ops.get_unmapped_area = fp->f_op->get_unmapped_area ? ksu_wrapper_get_unmapped_area : NULL;
@@ -404,7 +400,7 @@ static struct ksu_file_wrapper* ksu_create_file_wrapper(struct file* fp) {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)
 	p->ops.fadvise = fp->f_op->fadvise ? ksu_wrapper_fadvise : NULL;
 #endif
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)
 	p->ops.splice_eof = fp->f_op->splice_eof ? ksu_wrapper_splice_eof : NULL;
 #endif
 
@@ -438,10 +434,83 @@ static const struct dentry_operations ksu_file_wrapper_d_ops = {
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
 #define ksu_anon_inode_create_getfile_compat anon_inode_create_getfile
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0)
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 16, 0) || defined(KSU_HAS_ANON_INODE_GETFILE_SECURE)
 #define ksu_anon_inode_create_getfile_compat anon_inode_getfile_secure
 #else
-#define ksu_anon_inode_create_getfile_compat(a, b, c, d, e) anon_inode_getfile(a, b, c, d)
+static int ksu_rebind_wrapper_inode(struct file *file, struct file *orig)
+{
+	struct dentry *old = file->f_path.dentry;
+	struct inode *orig_inode = file_inode(file);
+	struct inode *inode = new_inode(orig_inode->i_sb);
+	struct dentry *dentry;
+	bool counted = (file->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ;
+
+	if (!inode)
+		return -ENOMEM;
+
+	inode->i_ino = get_next_ino();
+	inode->i_mapping->a_ops = orig_inode->i_mapping->a_ops;
+	// As in alloc_anon_inode(), keep this inode off the writeback list.
+	inode->i_state |= I_DIRTY;
+	inode->i_mode = file_inode(orig)->i_mode;
+	inode->i_uid = current_fsuid();
+	inode->i_gid = current_fsgid();
+	inode->i_flags &= ~S_PRIVATE;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 9, 0)
+	inode->i_atime = inode->i_mtime = inode->i_ctime = current_time(inode);
+#else
+	inode->i_atime = inode->i_mtime = inode->i_ctime = CURRENT_TIME;
+#endif
+
+	// The original dentry is already positive. d_alloc_pseudo() lost
+	// its export on newer kernels, where d_dname supplies our name.
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)
+	dentry = d_alloc_anon(inode->i_sb);
+#else
+	dentry = d_alloc_pseudo(inode->i_sb, &old->d_name);
+#endif
+	if (!dentry) {
+		iput(inode);
+		return -ENOMEM;
+	}
+
+#ifndef FMODE_WRITER
+	/*
+	 * Legacy alloc_file() takes a mount writer based on the initial
+	 * inode type. Defer that decision until we know the final mode.
+	 */
+	if (OPEN_FMODE(orig->f_flags) & FMODE_WRITE) {
+		if (!special_file(inode->i_mode)) {
+			int err = mnt_clone_write(file->f_path.mnt);
+
+			if (err) {
+				dput(dentry);
+				iput(inode);
+				return err;
+			}
+			file_take_write(file);
+		}
+		atomic_inc(&inode->i_writecount);
+	}
+	file->f_flags |= orig->f_flags & O_ACCMODE;
+	file->f_mode = OPEN_FMODE(orig->f_flags);
+#endif
+	/* Match alloc_file() and __fput() when CONFIG_IMA is enabled. */
+	if (counted)
+		i_readcount_dec(orig_inode);
+	if ((file->f_mode & (FMODE_READ | FMODE_WRITE)) == FMODE_READ)
+		i_readcount_inc(inode);
+
+	d_instantiate(dentry, inode);
+	file->f_path.dentry = dentry;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
+	file->f_inode = inode;
+#endif
+	file->f_mapping = inode->i_mapping;
+	// The old dentry owns the singleton reference. Keep the file's mount.
+	dput(old);
+	return 0;
+}
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 7, 0) && defined(MODULE)
@@ -489,6 +558,7 @@ int ksu_install_file_wrapper(int fd)
 	int out_fd, ret;
 	const struct cred *old_cred;
 	struct file *wrapper_file;
+	int flags;
 	struct file *orig_file = fget(fd);
 	if (!orig_file) {
 		return -EBADF;
@@ -514,8 +584,26 @@ int ksu_install_file_wrapper(int fd)
 	 * is not published until the caller's credentials have been restored and
 	 * its inode has been relabeled below.
 	*/
+	flags = orig_file->f_flags;
 	old_cred = override_creds(ksu_cred);
-	wrapper_file = ksu_anon_inode_create_getfile_compat("[ksu_fdwrapper]", &file_wrapper_data->ops, file_wrapper_data, orig_file->f_flags, NULL);
+#ifdef ksu_anon_inode_create_getfile_compat
+	wrapper_file = ksu_anon_inode_create_getfile_compat("[ksu_fdwrapper]",
+			&file_wrapper_data->ops, file_wrapper_data, flags, NULL);
+#else
+#ifndef FMODE_WRITER
+	/* Acquire write access only on the replacement inode. */
+	flags &= ~O_ACCMODE;
+#endif
+	wrapper_file = anon_inode_getfile("[ksu_fdwrapper]", &file_wrapper_data->ops,
+					  file_wrapper_data, flags);
+	if (!IS_ERR(wrapper_file)) {
+		ret = ksu_rebind_wrapper_inode(wrapper_file, orig_file);
+		if (ret) {
+			revert_creds(old_cred);
+			goto out_put_wrapper_file;
+		}
+	}
+#endif
 	revert_creds(old_cred);
 	if (IS_ERR(wrapper_file)) {
 		pr_err("ksu_fdwrapper: getfile failed: %ld\n", PTR_ERR(wrapper_file));

@@ -147,4 +147,12 @@ static inline struct file *ksu_filp_open_nonotify(const char *path, int flags)
 	return f;
 }
 
+// tiann/KernelSU (#4000)
+// check kernel/Makefile#L35 and kernel/downstream/slow_avc_audit_defs.h#L162
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0) && defined(KSU_COMPAT_HAS_SELINUX_STATE)
+#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)
+#else
+#define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)
+#endif
+
 #endif // __KSU_H_UTIL
