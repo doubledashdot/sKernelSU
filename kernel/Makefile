@@ -68,6 +68,12 @@ $(info -- KernelSU/compat: f_op->read_iter found!)
 CFLAGS_ksu.o += -DKSU_HAS_FOP_READ_ITER
 endif
 
+# Look for backported anon_inode_getfile_secure on < 5.16 kernels
+ifeq ($(shell grep -q "anon_inode_getfile_secure" $(srctree)/include/linux/anon_inodes.h 2>/dev/null; echo $$?),0)
+$(info -- KernelSU/compat: anon_inode_getfile_secure found!)
+CFLAGS_ksu.o += -DKSU_HAS_ANON_INODE_GETFILE_SECURE
+endif
+
 CFLAGS_ksu.o += $(call cc-option, -Wno-declaration-after-statement)
 CFLAGS_ksu.o += $(call cc-option, -Wno-implicit-function-declaration)
 CFLAGS_ksu.o += $(call cc-option, -Wno-missing-prototypes)
